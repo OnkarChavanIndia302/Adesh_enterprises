@@ -197,18 +197,140 @@ export const ManageProjectsSection: React.FC = () => {
         ))}
       </div>
 {photoModalProject && (
-<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-<div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-<div className="flex items-center justify-between border-b border-slate-200 pb-3">
-<h3 className="text-lg font-bold text-[#14283F]">Edit Photos - {photoModalProject.project_name}</h3>
-<button type="button" onClick={function(){setPhotoModalProject(null);}} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
-</div>
-<div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-{Array.from(new Map([photoModalProject.cover_image_url?[photoModalProject.cover_image_url,{url:photoModalProject.cover_image_url,label:'Cover Photo'}]:null,photoModalProject.before_image_url?[photoModalProject.before_image_url,{url:photoModalProject.before_image_url,label:'Before Photo'}]:null,photoModalProject.after_image_url?[photoModalProject.after_image_url,{url:photoModalProject.after_image_url,label:'After Photo'}]:null,photoModalProject.gallery&&photoModalProject.gallery.beforePhoto&&photoModalProject.gallery.beforePhoto.url?[photoModalProject.gallery.beforePhoto.url,{url:photoModalProject.gallery.beforePhoto.url,label:'Before Photo'}]:null,photoModalProject.gallery&&photoModalProject.gallery.afterPhoto&&photoModalProject.gallery.afterPhoto.url?[photoModalProject.gallery.afterPhoto.url,{url:photoModalProject.gallery.afterPhoto.url,label:'After Photo'}]:null].concat(((photoModalProject.gallery&&photoModalProject.gallery.photos)||[]).filter(function(it){return it&&it.url;}).map(function(it,i){return [it.url,{url:it.url,label:it.caption||it.stage||('Photo '+(i+1))}];}))).filter(Boolean)).map(function(entry){const ph=entry[1];return (<div key={ph.url} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50"><img src={ph.url} alt={ph.label} className="h-40 w-full object-cover" /><div className="flex items-center justify-between gap-2 p-3"><span className="truncate text-xs font-semibold text-slate-700">{ph.label}</span><button type="button" disabled={deletingPhotoUrl===ph.url} onClick={async function(){setDeletingPhotoUrl(ph.url);try{await api.delete('/admin/projects/'+photoModalProject.id+'/photos',{data:{url:ph.url}});if(typeof loadProjects==='function')await loadProjects();setPhotoModalProject(function(prev){if(!prev)return null;const ng=prev.gallery?Object.assign({},prev.gallery,{photos:(prev.gallery.photos||[]).filter(function(x){return x.url!==ph.url;}),beforePhoto:prev.gallery.beforePhoto&&prev.gallery.beforePhoto.url===ph.url?{url:'',publicId:''}:prev.gallery.beforePhoto,afterPhoto:prev.gallery.afterPhoto&&prev.gallery.afterPhoto.url===ph.url?{url:'',publicId:''}:prev.gallery.afterPhoto}):null;return Object.assign({},prev,{cover_image_url:prev.cover_image_url===ph.url?'':prev.cover_image_url,before_image_url:prev.before_image_url===ph.url?'':prev.before_image_url,after_image_url:prev.after_image_url===ph.url?'':prev.after_image_url,gallery:ng});});}finally{setDeletingPhotoUrl('');}}} className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">{deletingPhotoUrl===ph.url?'Deleting...':'Delete'}</button></div></div>);})}
-</div>
-</div>
-</div>
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+    <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+        <h3 className="text-lg font-bold text-[#14283F]">
+          Edit Photos - {photoModalProject.project_name}
+        </h3>
+        <button
+          type="button"
+          onClick={() => setPhotoModalProject(null)}
+          className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {Array.from(
+          new Map<string, { url: string; label: string }>(
+            [
+              photoModalProject.cover_image_url
+                ? [
+                    photoModalProject.cover_image_url,
+                    { url: photoModalProject.cover_image_url, label: 'Cover Photo' },
+                  ]
+                : null,
+              photoModalProject.before_image_url
+                ? [
+                    photoModalProject.before_image_url,
+                    { url: photoModalProject.before_image_url, label: 'Before Photo' },
+                  ]
+                : null,
+              photoModalProject.after_image_url
+                ? [
+                    photoModalProject.after_image_url,
+                    { url: photoModalProject.after_image_url, label: 'After Photo' },
+                  ]
+                : null,
+              photoModalProject.gallery?.beforePhoto?.url
+                ? [
+                    photoModalProject.gallery.beforePhoto.url,
+                    {
+                      url: photoModalProject.gallery.beforePhoto.url,
+                      label: 'Before Photo',
+                    },
+                  ]
+                : null,
+              photoModalProject.gallery?.afterPhoto?.url
+                ? [
+                    photoModalProject.gallery.afterPhoto.url,
+                    {
+                      url: photoModalProject.gallery.afterPhoto.url,
+                      label: 'After Photo',
+                    },
+                  ]
+                : null,
+              ...((photoModalProject.gallery?.photos || []) as any[])
+                .filter((it: any) => it && it.url)
+                .map((it: any, i: number): [string, { url: string; label: string }] => [
+                  it.url,
+                  {
+                    url: it.url,
+                    label: it.caption || it.stage || `Photo ${i + 1}`,
+                  },
+                ]),
+            ].filter(
+              (pair): pair is [string, { url: string; label: string }] =>
+                Array.isArray(pair) && Boolean(pair[0])
+            )
+          ).entries()
+        ).map((entry: [string, { url: string; label: string }]) => {
+          const ph = entry[1];
+          return (
+            <div
+              key={ph.url}
+              className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+            >
+              <img src={ph.url} alt={ph.label} className="h-40 w-full object-cover" />
+              <div className="flex items-center justify-between gap-2 p-3">
+                <span className="truncate text-xs font-semibold text-slate-700">
+                  {ph.label}
+                </span>
+                <button
+                  type="button"
+                  disabled={deletingPhotoUrl === ph.url}
+                  onClick={async () => {
+                    setDeletingPhotoUrl(ph.url);
+                    try {
+                      await api.delete(
+                        `/admin/projects/${photoModalProject.id}/photos`,
+                        { data: { url: ph.url } }
+                      );
+                      await loadProjects();
+                      setPhotoModalProject((prev: any) => {
+                        if (!prev) return null;
+                        const ng = prev.gallery
+                          ? {
+                              ...prev.gallery,
+                              photos: (prev.gallery.photos || []).filter(
+                                (x: any) => x.url !== ph.url
+                              ),
+                              beforePhoto:
+                                prev.gallery.beforePhoto?.url === ph.url
+                                  ? { url: '', publicId: '' }
+                                  : prev.gallery.beforePhoto,
+                              afterPhoto:
+                                prev.gallery.afterPhoto?.url === ph.url
+                                  ? { url: '', publicId: '' }
+                                  : prev.gallery.afterPhoto,
+                            }
+                          : null;
+                        return {
+                          ...prev,
+                          cover_image_url:
+                            prev.cover_image_url === ph.url ? '' : prev.cover_image_url,
+                          before_image_url:
+                            prev.before_image_url === ph.url ? '' : prev.before_image_url,
+                          after_image_url:
+                            prev.after_image_url === ph.url ? '' : prev.after_image_url,
+                          gallery: ng,
+                        };
+                      });
+                    } finally {
+                      setDeletingPhotoUrl('');
+                    }
+                  }}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {deletingPhotoUrl === ph.url ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </div>
 )}
-</div>
-  );
-};
