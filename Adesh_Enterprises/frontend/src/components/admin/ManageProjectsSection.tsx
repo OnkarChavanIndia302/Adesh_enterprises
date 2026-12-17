@@ -334,3 +334,6 @@ export const ManageProjectsSection: React.FC = () => {
     </div>
   </div>
 )}
+    </div>
+  );
+}
