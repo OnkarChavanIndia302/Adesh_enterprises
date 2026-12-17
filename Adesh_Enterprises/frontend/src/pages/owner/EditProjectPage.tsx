@@ -82,9 +82,9 @@ const EditProjectPage: React.FC = () => {
               ? String(project.completion_date).slice(0, 10)
               : '';
           const rawMgr = project.manager_id ?? project.assigned_manager_id ?? project.site_manager_id;
-          const allPhotos = [];
-          const photoSet = new Set();
-          function collectUnique(raw, cap, stg) {
+         const allPhotos: GalleryPhotoItem[] = [];
+const photoSet = new Set<string>();
+function collectUnique(raw: any, cap: string, stg: string) {
             if (!raw) return;
             if (typeof raw === "string") {
               const clean = raw.trim();
