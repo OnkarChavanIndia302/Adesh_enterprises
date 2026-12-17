@@ -177,15 +177,15 @@ export const QuotationsSection: React.FC<{ prefillData?: any }> = ({ prefillData
                   <td className="px-4 py-3 text-right">
                         <button
   type="button"
-  onClick={() =>
-    void shareQuotationCodesSimple({
-      customerName: q.customer_name,
-      phone: q.customer_phone,
-      quoteCode: q.quotation_code,
-      accessPin: q.access_pin,
-      totalCost: q.total_cost,
-    })
-  }
+ onClick={() =>
+  void shareQuotationCodesSimple({
+    customerName: q.customer_name,
+    phone: q.customer_phone,
+    quoteCode: q.quotation_code,
+    accessPin: q.access_pin,
+    totalCost: q.total_estimated_cost,
+  })
+}
   className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
 >
   <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
