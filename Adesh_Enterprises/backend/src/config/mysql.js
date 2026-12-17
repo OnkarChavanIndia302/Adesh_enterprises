@@ -12,7 +12,7 @@ const pool = mysql.createPool({
   queueLimit: 0,
   decimalNumbers: true,
   allowPublicKeyRetrieval: true,
-  ...(process.env.DB_SSL === 'true' ? { ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } } : {})
+ ...(process.env.DB_SSL === 'true' ? { ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } } : {})
 });
 
 async function testMySQLConnection() {
