@@ -1,1 +1,0 @@
-const fs=require("fs");let s=fs.readFileSync("Adesh_Enterprises\\frontend\\src\\components\\admin\\ManageProjectsSection.tsx","utf8");if(!s.includes("setPhotoModalProject"))s=s.replace("const navigate = useNavigate();","const navigate = useNavigate();\n  "+JSON.stringify(h).slice(1,-1));

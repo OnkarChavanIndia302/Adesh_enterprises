@@ -1,0 +1,703 @@
+import { useNavigate } from 'react-router-dom';
+﻿import React, { useEffect, useRef, useState } from 'react';
+function computeDaysTakenValue(startStr?: string, endStr?: string): string {
+  if (!startStr || !endStr) return '';
+  const s = new Date(startStr);
+  const e = new Date(endStr);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '';
+  const diffDays = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return String(Math.max(0, diffDays));
+}
+
+function calcTotalDaysForPublish(startStr?: string, endStr?: string): string {
+  if (!startStr || !endStr) return '';
+  const s = new Date(startStr);
+  const e = new Date(endStr);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '';
+  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return String(Math.max(0, diff));
+}
+
+function calcProjectDurationDays(startStr?: string, endStr?: string): string {
+  if (!startStr || !endStr) return '';
+  const s = new Date(startStr);
+  const e = new Date(endStr);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '';
+  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return String(Math.max(0, diff));
+}
+
+function calcPublishDays(startStr?: string, endStr?: string): string {
+  if (!startStr || !endStr) return '';
+  const s = new Date(startStr);
+  const e = new Date(endStr);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '';
+  return String(Math.max(0, Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24))));
+}
+
+import { Upload, Trash2, CheckCircle2, Pencil, UserCheck, Camera, X, PlusCircle } from 'lucide-react';
+import { api } from '../../api/client';
+import { ProjectItem } from '../../types';
+
+interface ManagerOption {
+  id: number;
+  manager_code?: string;
+  name: string;
+  contact_number?: string;
+  specialization?: string;
+}
+
+interface AdminProjectItem extends Omit<ProjectItem, 'gallery'> {
+  gallery?: {
+    photos?: { url: string; caption?: string; stage?: string }[];
+    materialsUsed?: string[];
+    highlights?: string[];
+  };
+}
+
+export const ManageProjectsSection: React.FC = () => {
+  const navigate = useNavigate();
+  const [projects, setProjects] = useState<AdminProjectItem[]>([]);
+              const [pubEstimatedValue, setPubEstimatedValue] = useState('');
+const [pubProjectType, setPubProjectType] = useState('With Material');
+  const [pubTotalBudget, setPubTotalBudget] = useState('');
+const [pubStartDate, setPubStartDate] = useState('');
+  const [pubEndDate, setPubEndDate] = useState('');
+const [publishStartDate, setPublishStartDate] = useState('');
+  const [publishEndDate, setPublishEndDate] = useState('');
+const [projectStartDate, setProjectStartDate] = useState('');
+  const [projectEndDate, setProjectEndDate] = useState('');
+const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+const [managers, setManagers] = useState<ManagerOption[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
+
+  const [form, setForm] = useState({
+    project_name: '',
+    location: '',
+    work_type: 'Whole Building Construction',
+    project_status: 'Running',
+    manager_id: '',
+    description: '',
+    days_taken: '90',
+    completion_date: '',
+        project_start_date: '',
+        end_date: '',
+    cover_image_url: '',
+    before_image_url: '',
+    after_image_url: '',
+    materialsUsed: 'OPC 53 Grade Cement, Fe-550D TMT Steel, Asian Paints Royale',
+    highlights: 'Completed on schedule, Zero safety incidents'
+  });
+
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [beforeFile, setBeforeFile] = useState<File | null>(null);
+  const [afterFile, setAfterFile] = useState<File | null>(null);
+  const [createProgressFiles, setCreateProgressFiles] = useState<File[]>([]);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const beforeInputRef = useRef<HTMLInputElement | null>(null);
+  const afterInputRef = useRef<HTMLInputElement | null>(null);
+  const createProgressRef = useRef<HTMLInputElement | null>(null);
+
+  // Edit state for running/existing projects (e.g., tushar heights)
+  const [editingProject, setEditingProject] = useState<AdminProjectItem | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editForm, setEditForm] = useState({
+    project_name: '',
+    location: '',
+    work_type: 'Whole Building Construction',
+    project_status: 'Running',
+    manager_id: '',
+    days_taken: '90',
+    completion_date: '',
+        project_start_date: '',
+        end_date: '',
+    description: '',
+    materialsUsed: '',
+    highlights: '',
+    cover_image_url: '',
+    before_image_url: '',
+    after_image_url: '',
+    progress_caption: ''
+  });
+  const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
+  const [editBeforeFile, setEditBeforeFile] = useState<File | null>(null);
+  const [editAfterFile, setEditAfterFile] = useState<File | null>(null);
+  const [editProgressFiles, setEditProgressFiles] = useState<File[]>([]);
+  const editProgressInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadProjects = async () => {
+    const res = await api.get('/admin/projects');
+    setProjects(res.data?.data || []);
+  };
+
+  const loadManagers = async () => {
+    try {
+      const res = await api.get('/admin/managers');
+      setManagers(res.data?.data || []);
+    } catch (_) {
+      setManagers([]);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProjects();
+    loadManagers();
+  }, []);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setSuccessMsg('');
+    try {
+      const fd = new FormData();
+      if (pubEstimatedValue !== '') fd.set('estimated_value', String(pubEstimatedValue));
+      fd.set('project_type', pubProjectType || 'With Material');
+      if (pubTotalBudget !== '') fd.set('total_budget', String(pubTotalBudget));
+      const __daysVal = computeDaysTakenValue(projectStartDate, projectEndDate);
+      const __startVal = pubStartDate || projectStartDate || startDate;
+      if (__startVal) fd.set('project_start_date', __startVal);
+      if (projectEndDate) fd.set('end_date', projectEndDate);
+      if (__daysVal !== '') fd.set('days_taken', __daysVal);
+      Object.entries(form).forEach(([k, v]) => { if (v !== undefined && v !== null) fd.set(k, String(v)); });
+      if (coverFile) fd.append('cover_image', coverFile);
+      if (beforeFile) fd.append('before_image', beforeFile);
+      if (afterFile) fd.append('after_image', afterFile);
+      createProgressFiles.forEach((f) => fd.append('gallery_photos', f));
+
+      if (form.manager_id) fd.set('manager_id', String(form.manager_id));
+      if (form.project_status) fd.set('project_status', String(form.project_status));
+      const res = await api.post('/admin/projects', fd, {
+        headers: { 'Content-Type': undefined }
+      });
+      setSuccessMsg(res.data.message);
+      setForm({
+        project_name: '',
+        location: '',
+        work_type: 'Whole Building Construction',
+        project_status: 'Running',
+        manager_id: '',
+      project_start_date: '',
+        description: '',
+        days_taken: '90',
+        completion_date: '',
+        project_start_date: '',
+        end_date: '',
+        cover_image_url: '',
+        before_image_url: '',
+        after_image_url: '',
+        materialsUsed: '',
+        highlights: ''
+      });
+      setCoverFile(null);
+      setBeforeFile(null);
+      setAfterFile(null);
+      setCreateProgressFiles([]);
+      if (coverInputRef.current) coverInputRef.current.value = '';
+      if (beforeInputRef.current) beforeInputRef.current.value = '';
+      if (afterInputRef.current) afterInputRef.current.value = '';
+      if (createProgressRef.current) createProgressRef.current.value = '';
+      loadProjects();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to upload project');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (p: AdminProjectItem) => {
+    setEditingProject(p);
+    const isoDate = p.completion_date ? String(p.completion_date).slice(0, 10) : '';
+    setEditForm({
+      project_name: p.project_name || '',
+      location: p.location || '',
+      work_type: p.work_type || 'Whole Building Construction',
+      project_status: p.project_status || 'Running',
+      manager_id: (p.manager_id ?? (p as any).assigned_manager_id ?? (p as any).site_manager_id) ? String((p.manager_id ?? (p as any).assigned_manager_id ?? (p as any).site_manager_id)) : '',
+      days_taken: String(p.days_taken || 90),
+      completion_date: isoDate,
+      project_start_date: p.project_start_date ? String(p.project_start_date).slice(0, 10) : '',
+      end_date: p.end_date ? String(p.end_date).slice(0, 10) : isoDate,
+      description: p.description || '',
+      materialsUsed: Array.isArray(p.gallery?.materialsUsed) ? p.gallery!.materialsUsed!.join(', ') : '',
+      highlights: Array.isArray(p.gallery?.highlights) ? p.gallery!.highlights!.join(', ') : '',
+      cover_image_url: p.cover_image_url || '',
+      before_image_url: p.before_image_url || '',
+      after_image_url: p.after_image_url || '',
+      progress_caption: ''
+    });
+    setEditCoverFile(null);
+    setEditBeforeFile(null);
+    setEditAfterFile(null);
+    setEditProgressFiles([]);
+    if (editProgressInputRef.current) editProgressInputRef.current.value = '';
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProject) return;
+    setEditSaving(true);
+    setSuccessMsg('');
+    try {
+      const fd = new FormData();
+      if (pubEstimatedValue !== '') fd.set('estimated_value', String(pubEstimatedValue));
+      fd.set('project_type', pubProjectType || 'With Material');
+      if (pubTotalBudget !== '') fd.set('total_budget', String(pubTotalBudget));
+      const __daysVal = computeDaysTakenValue(projectStartDate, projectEndDate);
+      if (projectStartDate) fd.set('project_start_date', projectStartDate);
+      if (projectEndDate) fd.set('end_date', projectEndDate);
+      if (__daysVal !== '') fd.set('days_taken', __daysVal);
+      Object.entries(editForm).forEach(([k, v]) => { if (v !== undefined && v !== null) fd.set(k, String(v)); });
+      if (editCoverFile) fd.append('cover_image', editCoverFile);
+      if (editBeforeFile) fd.append('before_image', editBeforeFile);
+      if (editAfterFile) fd.append('after_image', editAfterFile);
+      editProgressFiles.forEach((f) => fd.append('gallery_photos', f));
+
+      const res = await api.put(`/admin/owner/projects/${editingProject?.id ?? ''}/edit`, fd, {
+        headers: { 'Content-Type': undefined }
+      });
+      setSuccessMsg(res.data?.message || 'Project updated successfully.');
+      setEditingProject(null);
+      loadProjects();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to update project');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Delete this project from public gallery?')) return;
+    await api.delete(`/admin/owner/projects/${p.id}/edit`);
+    loadProjects();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h2 className="font-heading text-2xl font-extrabold text-[#14283F]">Manage Projects Gallery</h2>
+        <p className="text-sm text-slate-500">
+          Publish new projects or edit running projects (like <strong>tushar heights</strong>) to add site progress photos and assign a site manager.
+        </p>
+      </div>
+
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4" /> {successMsg}
+        </div>
+      )}
+
+      {/* Edit Running / Existing Project Panel */}
+      {editingProject && (
+        <form
+          onSubmit={handleSaveEdit}
+          className="rounded-2xl border-2 border-[#F28C28] bg-amber-50/40 p-6 shadow-md"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 pb-4">
+            <div>
+              <span className="rounded-full bg-[#F28C28] px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+                Editing Project #{editingProject.id}
+              </span>
+              <h3 className="mt-1 font-heading text-xl font-extrabold text-[#14283F]">
+                Edit "{editingProject.project_name}" — Add Photos & Assign Manager
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditingProject(null)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <X className="h-3.5 w-3.5" /> Cancel
+            </button>
+          </div>
+
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Name *</label>
+              <input
+                required
+                className="input-field bg-white"
+                value={editForm.project_name}
+                onChange={(e) => setEditForm({ ...editForm, project_name: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Location *</label>
+              <input
+                required
+                className="input-field bg-white"
+                value={editForm.location}
+                onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Status *</label>
+              <select
+                className="input-field bg-white font-semibold"
+                value={editForm.project_status}
+                onChange={(e) => setEditForm({ ...editForm, project_status: e.target.value })}
+              >
+                <option value="Running">Running (Ongoing)</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Completed">Completed</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Assign Site Manager</label>
+              <select
+                className="input-field bg-white font-semibold"
+                value={editForm.manager_id}
+                onChange={(e) => setEditForm({ ...editForm, manager_id: e.target.value })}
+              >
+                <option value="">-- Unassigned --</option>
+                {managers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} {m.manager_code ? `(${m.manager_code})` : ''} {m.specialization ? `- ${m.specialization}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+              <div>
+                 <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#14283F]">
+                   PROJECT START DATE *
+                 </label>
+                 <input
+                   type="date"
+                   value={(form as any).project_start_date || ''}
+                   onChange={(e) => setForm((prev: any) => ({ ...prev, project_start_date: e.target.value }))}
+                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800"
+                 />
+               </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Work Type *</label>
+              <select
+                className="input-field bg-white"
+                value={editForm.work_type}
+                onChange={(e) => setEditForm({ ...editForm, work_type: e.target.value })}
+              >
+                <option>Whole Building Construction</option>
+                <option>Home Renovation</option>
+                <option>Contract-Based Work</option>
+                <option>Home Painting</option>
+                <option>Light Fitting</option>
+                <option>CCTV Camera Installation</option>
+              </select>
+            </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Type *</label>
+            <select
+              className="input-field"
+              value={pubProjectType}
+              onChange={(e) => {
+                const nextType = e.target.value;
+                setPubProjectType(nextType);
+                setForm((prev: any) => ({ ...prev, project_type: nextType }));
+              }}
+            >
+              <option value="With Material">With Material</option>
+              <option value="Without Material">Without Material</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Total Budget / Cost Required *</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              placeholder="Enter total cost (e.g. 1250000)"
+              className="input-field"
+              value={pubTotalBudget}
+              onChange={(e) => {
+                const nextBudget = e.target.value;
+                setPubTotalBudget(nextBudget);
+                setForm((prev: any) => ({ ...prev, total_budget: nextBudget }));
+              }}
+            />
+          </div>
+
+
+
+
+
+
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Description *</label>
+              <textarea
+                required
+                rows={3}
+                className="input-field bg-white"
+                value={editForm.description}
+                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+              />
+            </div>
+
+            {/* Add More Site / Working Progress Photos */}
+            <div className="rounded-xl border border-emerald-200 bg-white p-4 sm:col-span-2 lg:col-span-3">
+              <label className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-800">
+                <PlusCircle className="h-4 w-4" /> Add More Project / Working Progress Photos (Select Multiple)
+              </label>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Upload new site progress pictures without replacing existing photos.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <input
+                  ref={editProgressInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="input-field text-xs"
+                  onChange={(e) => setEditProgressFiles(Array.from(e.target.files || []))}
+                />
+                <input
+                  type="text"
+                  placeholder="Optional caption for these new photos (e.g., 2nd Floor Slab Casting)"
+                  className="input-field text-xs"
+                  value={editForm.progress_caption}
+                  onChange={(e) => setEditForm({ ...editForm, progress_caption: e.target.value })}
+                />
+              </div>
+              {editProgressFiles.length > 0 && (
+                <p className="mt-2 text-xs font-bold text-emerald-700">
+                  {editProgressFiles.length} new photo(s) ready to append: {editProgressFiles.map((f) => f.name).join(', ')}
+                </p>
+              )}
+
+              {/* Existing Gallery Photos Preview */}
+              {Array.isArray(editingProject.gallery?.photos) && editingProject.gallery!.photos!.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-[11px] font-bold uppercase text-slate-500">
+                    Current Gallery Photos ({editingProject.gallery!.photos!.length})
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {editingProject.gallery!.photos!.map((ph, idx) => (
+                      <div key={idx} className="w-24 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                        <img src={ph.url} alt={ph.caption || 'Project photo'} className="h-16 w-full object-cover" />
+                        <p className="truncate px-1.5 py-1 text-[10px] font-semibold text-slate-600">
+                          {ph.stage || 'Photo'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Optional Cover / Before / After replacements */}
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Replace Cover Photo</label>
+              <input
+                type="file"
+                accept="image/*"
+                className="input-field bg-white text-xs"
+                onChange={(e) => setEditCoverFile(e.target.files?.[0] || null)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Replace Before Photo</label>
+              <input
+                type="file"
+                accept="image/*"
+                className="input-field bg-white text-xs"
+                onChange={(e) => setEditBeforeFile(e.target.files?.[0] || null)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Replace After Photo</label>
+              <input
+                type="file"
+                accept="image/*"
+                className="input-field bg-white text-xs"
+                onChange={(e) => setEditAfterFile(e.target.files?.[0] || null)}
+              />
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button type="submit" disabled={editSaving} className="btn-primary">
+              <Upload className="h-4 w-4" /> {editSaving ? 'Saving Updates & Photos...' : 'Save Project Updates'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingProject(null)}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              Close Editor
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Add Project Form */}
+      <form onSubmit={handleCreate} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h3 className="font-heading text-lg font-bold text-[#14283F]">Publish New Project</h3>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Name *</label>
+            <input required className="input-field" value={form.project_name} onChange={(e) => setForm({ ...form, project_name: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Location *</label>
+            <input required className="input-field" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Work Type *</label>
+            <select className="input-field" value={form.work_type} onChange={(e) => setForm({ ...form, work_type: e.target.value })}>
+              <option>Whole Building Construction</option>
+              <option>Home Renovation</option>
+              <option>Contract-Based Work</option>
+              <option>Home Painting</option>
+              <option>Light Fitting</option>
+              <option>CCTV Camera Installation</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Status *</label>
+            <select className="input-field" value={form.project_status} onChange={(e) => setForm({ ...form, project_status: e.target.value })}>
+              <option value="Running">Running (Ongoing)</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Completed">Completed</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Assign Site Manager</label>
+            <select className="input-field" value={form.manager_id} onChange={(e) => setForm({ ...form, manager_id: e.target.value })}>
+              <option value="">-- Select Site Manager (Optional) --</option>
+              {managers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} {m.manager_code ? `(${m.manager_code})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Start Date *</label>
+            <input
+              type="date"
+              className="input-field"
+              value={pubStartDate}
+              onChange={(e) => {
+                const nextStart = e.target.value;
+                setPubStartDate(nextStart);
+                const days = calcPublishDays(nextStart, pubEndDate);
+                setForm((prev: any) => ({
+                  ...prev,
+                  project_start_date: nextStart,
+                  ...(days !== '' ? { days_taken: days } : {})
+                }));
+              }}
+            />
+          </div>
+
+
+
+                    <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Estimated Value of Project *</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              placeholder="Enter estimated value (e.g. 1500000)"
+              className="input-field"
+              value={pubEstimatedValue}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setPubEstimatedValue(nextVal);
+                setForm((prev: any) => ({ ...prev, estimated_value: nextVal }));
+              }}
+            />
+          </div>
+<div className="sm:col-span-2 lg:col-span-3">
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Project Description *</label>
+            <textarea required rows={3} className="input-field" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Main Cover Photo (Upload)</label>
+            <input ref={coverInputRef} type="file" accept="image/*" className="input-field text-xs" onChange={(e) => setCoverFile(e.target.files?.[0] || null)} />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Before Photo (Upload)</label>
+            <input ref={beforeInputRef} type="file" accept="image/*" className="input-field text-xs" onChange={(e) => setBeforeFile(e.target.files?.[0] || null)} />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">After / Working Progress Photos</label>
+            <input
+              ref={createProgressRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="input-field mt-2 text-xs"
+              onChange={(e) => setCreateProgressFiles(Array.from(e.target.files || []))}
+            />
+          </div>
+        </div>
+
+        <button type="submit" disabled={submitting} className="btn-primary mt-6">
+          <Upload className="h-4 w-4" /> {submitting ? 'Uploading to Cloudinary & Saving...' : 'Publish Project'}
+        </button>
+      </form>
+
+      {/* Existing Projects List */}
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {projects.map((p) => {
+          const totalPhotos = Array.isArray(p.gallery?.photos) ? p.gallery!.photos!.length : 0;
+          return (
+            <div key={p.id} className="flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div>
+                <div className="relative">
+                  <img src={p.cover_image_url} alt={p.project_name} className="h-44 w-full object-cover" />
+                  <span className="absolute right-2.5 top-2.5 rounded-full bg-amber-500/95 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                    {p.project_status || 'Running'}
+                  </span>
+                </div>
+                <div className="p-4">
+                  <span className="text-[11px] font-bold uppercase text-[#F28C28]">{p.work_type}</span>
+                  <h4 className="mt-1 font-heading text-base font-bold text-[#14283F]">{p.project_name}</h4>
+                  <p className="text-xs text-slate-500">{p.location} • {p.days_taken} Days</p>
+
+                  <div className="mt-2.5 space-y-1 text-xs">
+                    <p className="flex items-center gap-1.5 font-semibold text-slate-700">
+                      <UserCheck className="h-3.5 w-3.5 text-[#14283F]" />
+                      {(p.manager_name ?? (p as any).assigned_manager_name ?? (p as any).site_manager_name) ? `Manager: ${(p.manager_name ?? (p as any).assigned_manager_name ?? (p as any).site_manager_name)}` : 'Manager: Not assigned yet'}
+                    </p>
+                    <p className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                      <Camera className="h-3.5 w-3.5" /> {totalPhotos} Gallery Photo(s)
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/owner/projects/${p.id}/edit`)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#14283F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1e3a5c]"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit & Add Photos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(p.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-600 hover:text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Remove
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,431 @@
+import React, { useEffect, useState } from 'react';
+import { Search, Eye, Trash2, CheckCircle, XCircle, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { api } from '../../api/client';
+import { StatusBadge } from '../StatusBadge';
+import { RequestStatus } from '../../types';
+
+interface ColumnDef {
+  key: string;
+  label: string;
+  render?: (row: any) => React.ReactNode;
+}
+
+interface Props {
+  table:
+    | 'labour_registrations'
+    | 'labour_requests'
+    | 'building_contracts'
+    | 'contract_work_requests'
+    | 'service_requests'
+    | 'contact_enquiries';
+  title: string;
+  subtitle: string;
+  columns: ColumnDef[];
+  showCategoryFilter?: boolean;
+  onCreateQuotation?: (row: any) => void;
+}
+
+const ALL_STATUSES: RequestStatus[] = [
+  'Pending',
+  'Under Review',
+  'Accepted',
+  'Rejected',
+  'In Progress',
+  'Completed'
+];
+
+export const RecordsManagerSection: React.FC<Props> = ({
+  table,
+  title,
+  subtitle,
+  columns,
+  showCategoryFilter,
+  onCreateQuotation
+}) => {
+  const [rows, setRows] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
+
+  // Modal state
+  const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+  const [history, setHistory] = useState<any[]>([]);
+  const [newStatus, setNewStatus] = useState<RequestStatus>('Pending');
+  const [adminNotes, setAdminNotes] = useState('');
+  const [addToTeams, setAddToTeams] = useState(true);
+  const [dailyRate, setDailyRate] = useState('750');
+  const [saving, setSaving] = useState(false);
+
+  const fetchRecords = async () => {
+    setLoading(true);
+    try {
+      const res = await api.get(`/admin/records/${table}`, {
+        params: {
+          page,
+          limit: 10,
+          status: statusFilter,
+          category: categoryFilter,
+          search
+        }
+      });
+      setRows(res.data?.data || []);
+      setTotalPages(res.data?.pagination?.totalPages || 1);
+      setTotalRecords(res.data?.pagination?.total || 0);
+    } catch (_) {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setPage(1);
+  }, [table, statusFilter, categoryFilter]);
+
+  useEffect(() => {
+    fetchRecords();
+  }, [table, page, statusFilter, categoryFilter]);
+
+  const openDetails = async (row: any) => {
+    setSelectedRecord(row);
+    setNewStatus(row.status);
+    setAdminNotes(row.admin_notes || '');
+    try {
+      const res = await api.get(`/admin/records/${table}/${row.id}`);
+      setHistory(res.data?.history || []);
+    } catch (_) {
+      setHistory([]);
+    }
+  };
+
+  const quickStatusUpdate = async (id: number, status: RequestStatus) => {
+    try {
+      await api.put(`/admin/records/${table}/${id}/status`, {
+        status,
+        addToTeams: table === 'labour_registrations' && status === 'Accepted',
+        daily_rate: 750
+      });
+      fetchRecords();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Status update failed');
+    }
+  };
+
+  const handleSaveModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRecord) return;
+    setSaving(true);
+    try {
+      await api.put(`/admin/records/${table}/${selectedRecord.id}/status`, {
+        status: newStatus,
+        admin_notes: adminNotes,
+        addToTeams: table === 'labour_registrations' && newStatus === 'Accepted' && addToTeams,
+        daily_rate: Number(dailyRate)
+      });
+      setSelectedRecord(null);
+      fetchRecords();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Update failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Are you sure you want to permanently delete this record?')) return;
+    try {
+      await api.delete(`/admin/records/${table}/${id}`);
+      fetchRecords();
+    } catch (_) {
+      alert('Failed to delete record.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-heading text-2xl font-extrabold text-[#14283F]">{title}</h2>
+          <p className="text-sm text-slate-500">{subtitle} ({totalRecords} total records)</p>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            fetchRecords();
+          }}
+          className="relative min-w-[240px] flex-1"
+        >
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            className="input-field pl-9"
+            placeholder="Search by name, phone, reference, or location..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </form>
+
+        <select
+          className="input-field w-auto"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="All">All Statuses</option>
+          {ALL_STATUSES.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+
+        {showCategoryFilter && (
+          <select
+            className="input-field w-auto"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="All">All Service Categories</option>
+            <option value="Home Painting">Home Painting</option>
+            <option value="Light Fitting">Light Fitting</option>
+            <option value="CCTV Camera Installation">CCTV Camera Installation</option>
+            <option value="Home Renovation">Home Renovation</option>
+          </select>
+        )}
+
+        <button onClick={() => { setPage(1); fetchRecords(); }} className="btn-navy py-2.5 text-xs">
+          Apply
+        </button>
+      </div>
+
+      {/* Data Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-[#F4F6F8] text-xs font-bold uppercase text-slate-600">
+              <tr>
+                {columns.map((col) => (
+                  <th key={col.key} className="px-4 py-3.5">{col.label}</th>
+                ))}
+                <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={columns.length + 2} className="px-4 py-10 text-center text-slate-500">
+                    Loading records...
+                  </td>
+                </tr>
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columns.length + 2} className="px-4 py-10 text-center text-slate-500">
+                    No records found.
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => (
+                  <tr key={row.id} className="hover:bg-slate-50/80">
+                    {columns.map((col) => (
+                      <td key={col.key} className="px-4 py-3.5 font-medium text-[#14283F]">
+                        {col.render ? col.render(row) : row[col.key]}
+                      </td>
+                    ))}
+                    <td className="px-4 py-3.5">
+                      <StatusBadge status={row.status} />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => openDetails(row)}
+                          title="View Details & Update Status"
+                          className="rounded-lg bg-slate-100 p-2 text-[#14283F] hover:bg-[#14283F] hover:text-white"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                        {row.status === 'Pending' && (
+                          <>
+                            <button
+                              onClick={() => quickStatusUpdate(row.id, 'Accepted')}
+                              title="Quick Approve"
+                              className="rounded-lg bg-emerald-50 p-2 text-emerald-700 hover:bg-emerald-600 hover:text-white"
+                            >
+                              <CheckCircle className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => quickStatusUpdate(row.id, 'Rejected')}
+                              title="Quick Reject"
+                              className="rounded-lg bg-rose-50 p-2 text-rose-700 hover:bg-rose-600 hover:text-white"
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          onClick={() => handleDelete(row.id)}
+                          title="Delete Record"
+                          className="rounded-lg bg-rose-50 p-2 text-rose-600 hover:bg-rose-600 hover:text-white"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="flex items-center justify-between border-t border-slate-200 bg-[#F4F6F8] px-4 py-3 text-xs font-semibold text-slate-600">
+          <span>
+            Page {page} of {totalPages}
+          </span>
+          <div className="flex gap-2">
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" /> Prev
+            </button>
+            <button
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 disabled:opacity-40"
+            >
+              Next <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Details & Status Update Modal */}
+      {selectedRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <h3 className="font-heading text-xl font-extrabold text-[#14283F]">
+                Record Details #{selectedRecord.id}
+              </h3>
+              <button onClick={() => setSelectedRecord(null)} className="rounded-lg p-1.5 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-3 rounded-xl bg-[#F4F6F8] p-4 text-xs sm:grid-cols-2">
+              {Object.entries(selectedRecord).map(([k, v]) => {
+                if (['id', 'updated_at'].includes(k)) return null;
+                return (
+                  <div key={k}>
+                    <span className="block font-bold uppercase text-slate-500">{k.replace(/_/g, ' ')}</span>
+                    <span className="mt-0.5 block font-semibold text-[#14283F]">{String(v ?? '-')}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleSaveModal} className="mt-6 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Update Request Status</label>
+                <select
+                  className="input-field"
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value as RequestStatus)}
+                >
+                  {ALL_STATUSES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+
+              {table === 'labour_registrations' && newStatus === 'Accepted' && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <label className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={addToTeams}
+                      onChange={(e) => setAddToTeams(e.target.checked)}
+                    />
+                    Publish approved worker directly to Public "Take Labour on Rent" directory
+                  </label>
+                  {addToTeams && (
+                    <div className="mt-3">
+                      <label className="block text-[11px] font-bold uppercase text-emerald-800">Daily Rate (₹)</label>
+                      <input
+                        type="number"
+                        className="input-field mt-1"
+                        value={dailyRate}
+                        onChange={(e) => setDailyRate(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Internal Admin Notes / Remarks</label>
+                <textarea
+                  rows={3}
+                  className="input-field"
+                  placeholder="Add verification remarks, site visit date, or instructions..."
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                {onCreateQuotation && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rec = selectedRecord;
+                      setSelectedRecord(null);
+                      onCreateQuotation(rec);
+                    }}
+                    className="btn-navy text-xs"
+                  >
+                    Prepare Customer Quotation
+                  </button>
+                )}
+                <div className="ml-auto flex gap-2">
+                  <button type="button" onClick={() => setSelectedRecord(null)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-bold">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={saving} className="btn-primary py-2.5 text-xs">
+                    {saving ? 'Saving...' : 'Save Status Update'}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {history.length > 0 && (
+              <div className="mt-6 border-t border-slate-200 pt-4">
+                <h4 className="text-xs font-bold uppercase text-slate-500">Audit Status History</h4>
+                <div className="mt-2 space-y-2">
+                  {history.map((h) => (
+                    <div key={h.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                      <span>
+                        <strong>{h.old_status || 'New'}</strong> → <strong className="text-[#F28C28]">{h.new_status}</strong>
+                        {h.remarks ? ` (${h.remarks})` : ''}
+                      </span>
+                      <span className="text-slate-400">{new Date(h.changed_at).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

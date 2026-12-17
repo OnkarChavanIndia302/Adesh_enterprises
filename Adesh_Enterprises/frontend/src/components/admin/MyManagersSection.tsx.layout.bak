@@ -1,0 +1,630 @@
+﻿import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Plus, Search, FileCheck2, ShieldCheck, Upload,
+  ExternalLink, Trash2, Edit2, IdCard, Building2, Users, IndianRupee, HardHat
+} from 'lucide-react';
+import { api } from '../../api/client';
+
+interface LabourLite {
+  id: number;
+  labour_code: string;
+  name: string;
+  contact_number: string;
+  specialization: string;
+  location: string;
+  daily_wage: number;
+  assigned_project?: string;
+  manager_id?: number | null;
+  kyc_verified: number;
+  status: string;
+}
+
+interface LabourTeamLite {
+  id: number;
+  contractor_name: string;
+  contact_number: string;
+  location: string;
+  available_labourers: number;
+  specialization: string;
+  daily_rate: number;
+  availability: string;
+  assigned_project?: string;
+  manager_id?: number | null;
+}
+
+interface ManagerRecord {
+  id: number;
+  manager_code: string;
+  name: string;
+  contact_number: string;
+  email?: string;
+  address?: string;
+  location: string;
+  specialization: string;
+  monthly_salary: number;
+  assigned_project?: string;
+  aadhaar_s3_key?: string;
+  passbook_s3_key?: string;
+  kyc_verified: number;
+  status: 'Active' | 'On Leave' | 'Inactive';
+  notes?: string;
+  labours: LabourLite[];
+  teams: LabourTeamLite[];
+  labour_count: number;
+  team_count: number;
+  total_headcount: number;
+  daily_labour_cost: number;
+}
+
+const emptyForm = {
+  name: '',
+  contact_number: '',
+  email: '',
+  address: '',
+  location: '',
+  specialization: 'Turnkey Site Supervisor',
+  monthly_salary: '28000',
+  assigned_project: '',
+  kyc_verified: true,
+  status: 'Active' as ManagerRecord['status'],
+  notes: ''
+};
+
+export const MyManagersSection: React.FC = () => {
+  const [managers, setManagers] = useState<ManagerRecord[]>([]);
+  const [allLabours, setAllLabours] = useState<LabourLite[]>([]);
+  const [allTeams, setAllTeams] = useState<LabourTeamLite[]>([]);
+  const [search, setSearch] = useState('');
+  const [selectedSiteFilter, setSelectedSiteFilter] = useState('ALL');
+  const [loading, setLoading] = useState(false);
+  const [s3Configured, setS3Configured] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(emptyForm);
+  const [selectedLabourIds, setSelectedLabourIds] = useState<number[]>([]);
+  const [selectedTeamIds, setSelectedTeamIds] = useState<number[]>([]);
+  const [syncLabourProject, setSyncLabourProject] = useState(true);
+  const [aadhaarFile, setAadhaarFile] = useState<File | null>(null);
+  const [passbookFile, setPassbookFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const loadManagers = async (query = search) => {
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/managers', { params: { search: query } });
+      setManagers(res.data?.data || []);
+      setAllLabours(res.data?.allLabours || []);
+      setAllTeams(res.data?.allTeams || []);
+      setS3Configured(Boolean(res.data?.s3Configured));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadManagers('');
+  }, []);
+
+  const distinctSites = useMemo(() => {
+    const set = new Set<string>();
+    managers.forEach((m) => {
+      if (m.assigned_project && m.assigned_project.trim()) set.add(m.assigned_project.trim());
+    });
+    return Array.from(set);
+  }, [managers]);
+
+  const filteredManagers = useMemo(() => {
+    if (selectedSiteFilter === 'ALL') return managers;
+    if (selectedSiteFilter === 'UNASSIGNED') return managers.filter((m) => !m.assigned_project?.trim());
+    return managers.filter((m) => (m.assigned_project || '').trim() === selectedSiteFilter);
+  }, [managers, selectedSiteFilter]);
+
+  const toggleLabourSelection = (id: number) => {
+    setSelectedLabourIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleTeamSelection = (id: number) => {
+    setSelectedTeamIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setSelectedLabourIds([]);
+    setSelectedTeamIds([]);
+    setSyncLabourProject(true);
+    setAadhaarFile(null);
+    setPassbookFile(null);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setFeedback('');
+    try {
+      const fd = new FormData();
+      Object.entries(form).forEach(([k, v]) => fd.append(k, String(v)));
+      fd.append('labour_ids', JSON.stringify(selectedLabourIds));
+      fd.append('team_ids', JSON.stringify(selectedTeamIds));
+      fd.append('sync_labour_project', String(syncLabourProject));
+      if (aadhaarFile) fd.append('aadhaar_file', aadhaarFile);
+      if (passbookFile) fd.append('passbook_file', passbookFile);
+
+      if (editingId) {
+        const res = await api.put(`/admin/managers/${editingId}`, fd, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        setFeedback(res.data?.message || 'Manager updated.');
+      } else {
+        const res = await api.post('/admin/managers', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        setFeedback(res.data?.message || 'Manager added to My Managers.');
+      }
+      resetForm();
+      loadManagers();
+    } catch (err: any) {
+      setFeedback(err.response?.data?.message || 'Error saving manager record.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const startEdit = (m: ManagerRecord) => {
+    setEditingId(m.id);
+    setForm({
+      name: m.name,
+      contact_number: m.contact_number,
+      email: m.email || '',
+      address: m.address || '',
+      location: m.location,
+      specialization: m.specialization || 'Turnkey Site Supervisor',
+      monthly_salary: String(m.monthly_salary || 28000),
+      assigned_project: m.assigned_project || '',
+      kyc_verified: Boolean(m.kyc_verified),
+      status: m.status || 'Active',
+      notes: m.notes || ''
+    });
+    setSelectedLabourIds((m.labours || []).map((l) => l.id));
+    setSelectedTeamIds((m.teams || []).map((t) => t.id));
+    setAadhaarFile(null);
+    setPassbookFile(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openDocument = async (mgr: ManagerRecord, docKind: 'aadhaar' | 'passbook') => {
+    const res = await api.get(`/admin/managers/${mgr.id}/kyc-urls`);
+    const target = docKind === 'aadhaar' ? res.data?.aadhaar : res.data?.passbook;
+    if (!target?.url) {
+      alert(`No ${docKind === 'aadhaar' ? 'Aadhaar Card' : 'Bank Passbook'} uploaded yet for ${mgr.manager_code}.`);
+      return;
+    }
+    if (target.storage === 's3') {
+      window.open(target.url, '_blank', 'noopener,noreferrer');
+    } else {
+      const fileRes = await api.get(target.url.replace(/^\/api/, ''), { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(fileRes.data);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Remove this manager? Assigned teams and labours will remain unlinked.')) return;
+    await api.delete(`/admin/managers/${id}`);
+    loadManagers();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-heading text-2xl font-extrabold text-[#14283F]">My Managers &amp; Site Allocation</h2>
+          <p className="text-sm text-slate-500">
+            Manage site managers, Aadhaar &amp; Bank Passbook files, active site assignments (e.g. <strong>Dmart Renovation</strong>), and all contractor teams &amp; single labours under each manager.
+          </p>
+        </div>
+        <span className={`rounded-full px-3 py-1 text-xs font-bold ${s3Configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+          {s3Configured ? 'AWS S3 Private KYC Active' : 'Local KYC Storage Active'}
+        </span>
+      </div>
+
+      {feedback && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800">
+          {feedback}
+        </div>
+      )}
+
+      {/* Add / Edit Manager Form */}
+      <form onSubmit={handleSave} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h3 className="font-heading text-base font-extrabold text-[#14283F]">
+            {editingId ? 'Edit Manager, Site Assignment & Teams / Labours' : 'Add Site Manager, KYC Docs & Assign Site + Teams / Labours'}
+          </h3>
+          {editingId && (
+            <button type="button" onClick={resetForm} className="text-xs font-bold text-slate-500 hover:underline">
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Manager Full Name *</label>
+            <input required className="input-field" placeholder="e.g. Rajesh Patil" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Mobile Number *</label>
+            <input required className="input-field" placeholder="+91 98XXXXXXXX" value={form.contact_number} onChange={(e) => setForm({ ...form, contact_number: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Email (Optional)</label>
+            <input type="email" className="input-field" placeholder="manager@adeshenterprises.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Base Location / City *</label>
+            <input required className="input-field" placeholder="e.g. Hadapsar, Pune" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Role / Specialization</label>
+            <input className="input-field" placeholder="e.g. Renovation Site Lead" value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Monthly Salary (₹)</label>
+            <input type="number" min={0} className="input-field" value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Assigned Site / Project</label>
+            <input className="input-field font-semibold" placeholder="e.g. Dmart Renovation" value={form.assigned_project} onChange={(e) => setForm({ ...form, assigned_project: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Status</label>
+            <select className="input-field" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as any })}>
+              <option value="Active">Active</option>
+              <option value="On Leave">On Leave</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Address / Notes</label>
+            <input className="input-field" placeholder="Residential address or site remarks" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Aadhaar Card (Image / PDF)</label>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-600 hover:border-[#F28C28]">
+              <Upload className="h-4 w-4 text-[#F28C28]" />
+              <span className="truncate">{aadhaarFile ? aadhaarFile.name : 'Choose Manager Aadhaar File'}</span>
+              <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => setAadhaarFile(e.target.files?.[0] || null)} />
+            </label>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Bank Passbook (Image / PDF)</label>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-600 hover:border-[#F28C28]">
+              <Upload className="h-4 w-4 text-[#F28C28]" />
+              <span className="truncate">{passbookFile ? passbookFile.name : 'Choose Manager Passbook File'}</span>
+              <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => setPassbookFile(e.target.files?.[0] || null)} />
+            </label>
+          </div>
+        </div>
+
+        {/* Assign Contractor Teams & Single Labours Under This Manager */}
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase text-[#14283F]">
+                Assign Teams &amp; Labours Under This Manager ({selectedTeamIds.length} Teams · {selectedLabourIds.length} Single Labours)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Select contractor teams (from 4. Manage Labour) and/or individual workers (from My Labours) reporting to this manager.
+              </p>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={syncLabourProject}
+                onChange={(e) => setSyncLabourProject(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#F28C28]"
+              />
+              <span>Also update assigned project to &ldquo;{form.assigned_project || 'Site'}&rdquo;</span>
+            </label>
+          </div>
+
+          {/* Contractor Teams from Manage Labour */}
+          <div>
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              Contractor Teams (from 4. Manage Labour)
+            </p>
+            {allTeams.length === 0 ? (
+              <p className="text-xs text-slate-500">No contractor teams found in 4. Manage Labour yet.</p>
+            ) : (
+              <div className="grid max-h-44 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                {allTeams.map((t) => {
+                  const checked = selectedTeamIds.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs transition ${
+                        checked ? 'border-[#14283F] bg-[#14283F]/5 font-semibold text-[#14283F]' : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTeamSelection(t.id)}
+                          className="h-3.5 w-3.5 rounded text-[#F28C28]"
+                        />
+                        <span className="truncate">
+                          <strong>{t.contractor_name}</strong> ({t.available_labourers} workers · {t.specialization})
+                        </span>
+                      </span>
+                      <span className="ml-2 shrink-0 text-[11px] text-slate-500">₹{t.daily_rate}/d</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Individual Labours from My Labours */}
+          <div className="border-t border-slate-200/80 pt-3">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              Single Labours (from My Labours &amp; KYC)
+            </p>
+            {allLabours.length === 0 ? (
+              <p className="text-xs text-slate-500">No individual workers in My Labours yet.</p>
+            ) : (
+              <div className="grid max-h-44 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                {allLabours.map((l) => {
+                  const checked = selectedLabourIds.includes(l.id);
+                  return (
+                    <label
+                      key={l.id}
+                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs transition ${
+                        checked ? 'border-[#F28C28] bg-amber-50/70 font-semibold text-[#14283F]' : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleLabourSelection(l.id)}
+                          className="h-3.5 w-3.5 rounded text-[#F28C28]"
+                        />
+                        <span className="truncate">
+                          <strong>{l.labour_code}</strong> · {l.name} ({l.specialization})
+                        </span>
+                      </span>
+                      <span className="ml-2 shrink-0 text-[11px] text-slate-500">₹{l.daily_wage}/d</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#14283F]">
+            <input
+              type="checkbox"
+              checked={form.kyc_verified}
+              onChange={(e) => setForm({ ...form, kyc_verified: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-[#F28C28]"
+            />
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            <span>Verified by Tushar Sir (Aadhaar &amp; Bank Passbook Checked)</span>
+          </label>
+
+          <button type="submit" disabled={submitting} className="btn-primary py-2.5 text-xs">
+            <Plus className="h-4 w-4" />
+            {submitting ? 'Saving...' : editingId ? 'Save Manager & Assigned Teams' : 'Add to My Managers'}
+          </button>
+        </div>
+      </form>
+
+      {/* Filter by Site / Project (e.g., Dmart Renovation) or Search Manager */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            className="input-field pl-9 text-xs"
+            placeholder="Search manager ID (MGR-1001), name, phone, or site (e.g. Dmart Renovation)..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              loadManagers(e.target.value);
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-600">Site View:</span>
+          <select
+            className="input-field py-1.5 text-xs font-semibold"
+            value={selectedSiteFilter}
+            onChange={(e) => setSelectedSiteFilter(e.target.value)}
+          >
+            <option value="ALL">All Sites &amp; Managers ({managers.length})</option>
+            {distinctSites.map((site) => (
+              <option key={site} value={site}>
+                Site: {site}
+              </option>
+            ))}
+            <option value="UNASSIGNED">Unassigned Managers</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Managers & Site Roster Cards */}
+      {loading ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+          Loading My Managers...
+        </div>
+      ) : filteredManagers.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+          No managers found for this filter. Add a manager above and assign them to a site like <strong>Dmart Renovation</strong>.
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {filteredManagers.map((m) => (
+            <div key={m.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#14283F] px-2.5 py-1 font-mono text-xs font-bold text-white">
+                        <IdCard className="h-3.5 w-3.5 text-[#F28C28]" />
+                        {m.manager_code}
+                      </span>
+                      {m.kyc_verified ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                          <FileCheck2 className="h-3.5 w-3.5" /> KYC Verified
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                          Pending KYC
+                        </span>
+                      )}
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                        {m.status}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 font-heading text-lg font-extrabold text-[#14283F]">{m.name}</h3>
+                    <p className="text-xs text-slate-500">
+                      {m.specialization} · {m.location} · {m.contact_number}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => startEdit(m)}
+                      title="Edit manager, site, teams & labours"
+                      className="rounded-lg bg-slate-100 p-2 text-[#14283F] hover:bg-[#14283F] hover:text-white"
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(m.id)}
+                      title="Remove manager"
+                      className="rounded-lg bg-rose-50 p-2 text-rose-600 hover:bg-rose-600 hover:text-white"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Assigned Site Banner */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-[#F28C28]" />
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">Assigned Site / Project</span>
+                      <span className="text-sm font-extrabold text-[#14283F]">
+                        {m.assigned_project?.trim() ? m.assigned_project : 'No Active Site Assigned'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right text-xs">
+                    <span className="block font-bold text-[#14283F]">
+                      {m.team_count} Teams · {m.labour_count} Single Labours ({m.total_headcount} Total)
+                    </span>
+                    <span className="text-[11px] text-slate-600">
+                      ₹{Number(m.daily_labour_cost || 0).toLocaleString('en-IN')}/day wage burn
+                    </span>
+                  </div>
+                </div>
+
+                {/* Assigned Contractor Teams */}
+                <div className="mt-4">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-slate-600">
+                    <HardHat className="h-3.5 w-3.5 text-[#F28C28]" />
+                    Assigned Teams ({m.team_count})
+                  </p>
+                  {(!m.teams || m.teams.length === 0) ? (
+                    <p className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                      No contractor teams assigned yet.
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {m.teams.map((t) => (
+                        <span
+                          key={t.id}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#14283F]/20 bg-[#14283F]/5 px-2.5 py-1 text-xs font-semibold text-[#14283F]"
+                        >
+                          <span>{t.contractor_name}</span>
+                          <span className="rounded bg-[#14283F] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {t.available_labourers} Workers
+                          </span>
+                          <span className="text-[11px] text-slate-500">({t.specialization})</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Single Labours Under This Manager */}
+                <div className="mt-4">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-slate-600">
+                    <Users className="h-3.5 w-3.5 text-[#F28C28]" />
+                    Single Labours Under {m.name} ({m.labour_count})
+                  </p>
+                  {m.labours.length === 0 ? (
+                    <p className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                      No individual labours assigned yet.
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {m.labours.map((l) => (
+                        <span
+                          key={l.id}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-[#14283F]"
+                        >
+                          <strong className="font-mono text-[11px] text-[#F28C28]">{l.labour_code}</strong>
+                          <span>{l.name}</span>
+                          <span className="text-[11px] text-slate-500">({l.specialization})</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* KYC Document Buttons */}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <IndianRupee className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Salary: ₹{Number(m.monthly_salary || 0).toLocaleString('en-IN')}/mo</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openDocument(m, 'aadhaar')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      m.aadhaar_s3_key ? 'bg-blue-50 text-blue-700 hover:bg-blue-100' : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    Aadhaar <ExternalLink className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDocument(m, 'passbook')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      m.passbook_s3_key ? 'bg-purple-50 text-purple-700 hover:bg-purple-100' : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    Passbook <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

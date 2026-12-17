@@ -1,0 +1,385 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { FilePlus, MessageCircle, Trash2 } from "lucide-react";
+import { api } from "../../api/client";
+import { shareQuotationCodesSimple } from "../../utils/shareQuotationSimple";
+
+interface QuotationRow {
+  id: number | string;
+  quotation_code: string;
+  access_pin: string;
+  customer_name: string;
+  customer_phone: string;
+  site_location?: string;
+  labour_charges?: number | string;
+  material_charges?: number | string;
+  total_cost?: number | string;
+  validity_date?: string;
+  status?: string;
+}
+
+const DEFAULT_TERMS = [
+  "1. 40% advance upon work order confirmation.",
+  "2. 40% upon structural/milestone completion.",
+  "3. 20% upon final handover & inspection.",
+  "4. Quotation valid until the specified validity date.",
+].join("\n");
+
+export function QuotationsSection() {
+  const [quotations, setQuotations] = useState<QuotationRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+
+  const [form, setForm] = useState({
+    customer_name: "",
+    customer_phone: "",
+    site_location: "",
+    labour_charges: "",
+    material_charges: "",
+    validity_date: "",
+    work_details: "",
+    terms_and_conditions: DEFAULT_TERMS,
+  });
+
+  const totalCost = useMemo(() => {
+    const lab = Number(form.labour_charges) || 0;
+    const mat = Number(form.material_charges) || 0;
+    return lab + mat;
+  }, [form.labour_charges, form.material_charges]);
+
+  const fetchQuotations = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.get("/admin/quotations");
+      const list = Array.isArray(res?.data?.data)
+        ? res.data.data
+        : Array.isArray(res?.data)
+        ? res.data
+        : [];
+      setQuotations(list);
+    } catch (err) {
+      const axMsg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(axMsg || (err instanceof Error ? err.message : "Failed to load quotations"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchQuotations();
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    setBannerMsg(null);
+
+    try {
+      const payload = {
+        ...form,
+        labour_charges: Number(form.labour_charges) || 0,
+        material_charges: Number(form.material_charges) || 0,
+        total_cost: totalCost,
+      };
+
+      const res = await api.post("/admin/quotations", payload);
+      const created = res?.data?.data ?? res?.data ?? {};
+
+      const quoteCode =
+        created?.quotation_code || created?.quote_code || "";
+      const accessPin =
+        created?.access_pin || created?.accessPin || "";
+
+      if (quoteCode || accessPin) {
+        setBannerMsg(
+          `Quotation ${quoteCode} created! Customer Access PIN: ${accessPin}`
+        );
+      }
+
+      void shareQuotationCodesSimple({
+        customerName: form.customer_name,
+        phone: form.customer_phone,
+        quoteCode,
+        accessPin,
+        totalCost,
+      });
+
+      setForm({
+        customer_name: "",
+        customer_phone: "",
+        site_location: "",
+        labour_charges: "",
+        material_charges: "",
+        validity_date: "",
+        work_details: "",
+        terms_and_conditions: DEFAULT_TERMS,
+      });
+
+      await fetchQuotations();
+    } catch (err) {
+      const axMsg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(axMsg || (err instanceof Error ? err.message : "Failed to issue quotation"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (id: number | string) => {
+    try {
+      await api.delete(`/admin/quotations/${id}`);
+      await fetchQuotations();
+    } catch (err) {
+      const axMsg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(axMsg || (err instanceof Error ? err.message : "Failed to delete quotation"));
+    }
+  };
+
+  return (
+    <div className="space-y-6 p-6">
+      <div>
+        <h2 className="font-heading text-2xl font-bold text-[#14283F]">
+          Customer Quotation Generator
+        </h2>
+        <p className="text-sm text-slate-600">
+          Create itemized quotations with a secure 6-digit PIN so customers can view and approve them online.
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
+
+      {bannerMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+          {bannerMsg}
+        </div>
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      >
+        <h3 className="mb-4 text-base font-bold text-[#14283F]">
+          Prepare New Quotation
+        </h3>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Customer Name *
+            </label>
+            <input
+              required
+              className="input-field"
+              value={form.customer_name}
+              onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Customer Phone *
+            </label>
+            <input
+              required
+              className="input-field"
+              value={form.customer_phone}
+              onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Site Location *
+            </label>
+            <input
+              required
+              className="input-field"
+              value={form.site_location}
+              onChange={(e) => setForm({ ...form, site_location: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Labour Charges ({"\u20B9"}) *
+            </label>
+            <input
+              required
+              type="number"
+              className="input-field"
+              value={form.labour_charges}
+              onChange={(e) => setForm({ ...form, labour_charges: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Material Charges ({"\u20B9"}) *
+            </label>
+            <input
+              required
+              type="number"
+              className="input-field"
+              value={form.material_charges}
+              onChange={(e) => setForm({ ...form, material_charges: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Validity Date *
+            </label>
+            <input
+              required
+              type="date"
+              className="input-field"
+              value={form.validity_date}
+              onChange={(e) => setForm({ ...form, validity_date: e.target.value })}
+            />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Detailed Scope of Work *
+            </label>
+            <textarea
+              required
+              rows={3}
+              className="input-field"
+              value={form.work_details}
+              onChange={(e) => setForm({ ...form, work_details: e.target.value })}
+            />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+              Terms & Conditions *
+            </label>
+            <textarea
+              required
+              rows={3}
+              className="input-field"
+              value={form.terms_and_conditions}
+              onChange={(e) => setForm({ ...form, terms_and_conditions: e.target.value })}
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#F4F6F8] p-4">
+          <div>
+            <span className="text-xs font-bold uppercase text-slate-500">
+              Total Estimated Cost
+            </span>
+            <p className="font-heading text-2xl font-extrabold text-[#14283F]">
+              {"\u20B9"}
+              {totalCost.toLocaleString("en-IN")}
+            </p>
+          </div>
+          <button type="submit" disabled={submitting} className="btn-primary">
+            <FilePlus className="h-4 w-4" />{" "}
+            {submitting ? "Issuing..." : "Generate & Issue Quotation"}
+          </button>
+        </div>
+      </form>
+
+      {/* Quotations Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#F4F6F8] text-xs font-bold uppercase text-slate-600">
+              <tr>
+                <th className="px-4 py-3">Quote Code</th>
+                <th className="px-4 py-3">Access PIN</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Labour / Material</th>
+                <th className="px-4 py-3">Total Cost</th>
+                <th className="px-4 py-3">Validity</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
+                    Loading quotations...
+                  </td>
+                </tr>
+              ) : quotations.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
+                    No quotations issued yet.
+                  </td>
+                </tr>
+              ) : (
+                quotations.map((q) => (
+                  <tr key={q.id}>
+                    <td className="px-4 py-3 font-bold text-[#14283F]">
+                      {q.quotation_code}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 font-mono text-xs font-bold text-amber-900">
+                        {q.access_pin}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-800">{q.customer_name}</div>
+                      <div className="text-xs text-slate-500">{q.customer_phone}</div>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {"\u20B9"}
+                      {(Number(q.labour_charges) || 0).toLocaleString("en-IN")} + {"\u20B9"}
+                      {(Number(q.material_charges) || 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-4 py-3 font-bold text-[#14283F]">
+                      {"\u20B9"}
+                      {(Number(q.total_cost) || 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{q.validity_date || "-"}</td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+                        {q.status || "Sent"}
+                      </span>
+                    </td>
+                    <td className="space-x-2 px-4 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void shareQuotationCodesSimple({
+                            customerName: q.customer_name,
+                            phone: q.customer_phone,
+                            quoteCode: q.quotation_code,
+                            accessPin: q.access_pin,
+                            totalCost: q.total_cost,
+                          })
+                        }
+                        title="Share Quote Code & PIN on WhatsApp"
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" /> Share
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(q.id)}
+                        title="Delete quotation"
+                        className="inline-flex items-center rounded-md border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default QuotationsSection;

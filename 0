@@ -1,1 +1,0 @@
-if (delLine !== -1) { let start = delLine; while (start  

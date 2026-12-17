@@ -1,0 +1,669 @@
+import React, { useEffect, useMemo, useState } from "react";
+import api from "../../api/client";
+
+export interface LabourItem {
+  id: number | string;
+  labour_code?: string;
+  name: string;
+  contact_number: string;
+  specialization?: string;
+  location?: string;
+  daily_wage?: number;
+  assigned_project?: string | null;
+  manager_id?: number | string | null;
+  status?: string;
+}
+
+export interface ProjectDropdownOption {
+  value: string;
+  label: string;
+  status: string;
+  source: string;
+}
+
+export interface ManagerRow {
+  id: number | string;
+  manager_code?: string;
+  name: string;
+  contact_number?: string;
+  assigned_project?: string | null;
+  labours?: LabourItem[];
+  teams?: Array<{
+    id: number | string;
+    daily_rate?: number;
+    available_labourers?: number;
+    assigned_project?: string | null;
+    team_members?: string | Array<{ name?: string; contact_number?: string }>;
+  }>;
+  labour_count?: number;
+  total_headcount?: number;
+  daily_labour_cost?: number;
+}
+
+function getAuthHeaders(): Record<string, string> {
+  const token =
+    localStorage.getItem("adesh_owner_token") ||
+    localStorage.getItem("ownerToken") ||
+    localStorage.getItem("adminToken") ||
+    localStorage.getItem("token") ||
+    "";
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export function ManageLabourSection() {
+  const [managers, setManagers] = useState<ManagerRow[]>([]);
+  const [labours, setLabours] = useState<LabourItem[]>([]);
+  const [projectOptions, setProjectOptions] = useState<ProjectDropdownOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // View Labours modal
+  const [viewingManager, setViewingManager] = useState<ManagerRow | null>(null);
+
+  // Edit Assignment modal
+  const [editingManager, setEditingManager] = useState<ManagerRow | null>(null);
+  const [selectedProject, setSelectedProject] = useState<string>("");
+  const [ratePerLabour, setRatePerLabour] = useState<number>(600);
+  const [labourQueue, setLabourQueue] = useState<LabourItem[]>([]);
+  const [selectedLabourId, setSelectedLabourId] = useState<string>("");
+  const [manualCount, setManualCount] = useState<number | "">("");
+
+  const fetchAllData = async () => {
+    setLoading(true);
+    setError(null);
+    const headers = getAuthHeaders();
+
+    try {
+      const [mgrRes, labRes, projRes, bldRes, cwRes] = await Promise.all([
+        fetch("/api/admin/managers", { headers }),
+        fetch("/api/admin/my-labours", { headers }),
+        fetch("/api/admin/projects", { headers }),
+        fetch("/api/admin/records/building_contracts", { headers }).catch(() => null),
+        fetch("/api/admin/records/contract_work_requests", { headers }).catch(() => null),
+      ]);
+
+      if (!mgrRes.ok) {
+        throw new Error(`Failed to load managers (${mgrRes.status})`);
+      }
+
+      const mgrJson = await mgrRes.json();
+      const mgrList: ManagerRow[] = Array.isArray(mgrJson?.data)
+        ? mgrJson.data
+        : Array.isArray(mgrJson)
+        ? mgrJson
+        : [];
+      setManagers(mgrList);
+
+      let labList: LabourItem[] = [];
+      if (labRes.ok) {
+        const labJson = await labRes.json();
+        labList = Array.isArray(labJson?.data)
+          ? labJson.data
+          : Array.isArray(labJson?.allLabours)
+          ? labJson.allLabours
+          : [];
+      } else if (Array.isArray(mgrJson?.allLabours)) {
+        labList = mgrJson.allLabours;
+      }
+      setLabours(labList);
+
+      const combinedProjects: ProjectDropdownOption[] = [];
+      const seen = new Set<string>();
+
+      const addEligible = (
+        rawName: unknown,
+        rawStatus: unknown,
+        refCode: unknown,
+        source: string
+      ) => {
+        const name = String(rawName || "").trim();
+        const status = String(rawStatus || "").trim();
+        if (!name) return;
+        const normStatus = status.toLowerCase();
+        if (
+          normStatus === "accepted" ||
+          normStatus === "running" ||
+          normStatus === "in progress"
+        ) {
+          const key = name.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            combinedProjects.push({
+              value: name,
+              label: refCode ? `${name} (${refCode} - ${status})` : `${name} (${status})`,
+              status,
+              source,
+            });
+          }
+        }
+      };
+
+      if (projRes.ok) {
+        const projJson = await projRes.json();
+        const projRows = Array.isArray(projJson?.data) ? projJson.data : [];
+        for (const p of projRows) {
+          addEligible(
+            p.project_name || p.name || p.title,
+            p.project_status || p.status,
+            p.project_code || "",
+            "projects"
+          );
+        }
+      }
+
+      if (bldRes && bldRes.ok) {
+        const bldJson = await bldRes.json();
+        const bldRows = Array.isArray(bldJson?.data) ? bldJson.data : [];
+        for (const c of bldRows) {
+          const derivedName =
+            c.project_name ||
+            (c.name && c.building_type
+              ? `${c.name} - ${c.building_type}`
+              : c.building_type || c.name);
+          addEligible(derivedName, c.status, c.reference_code, "building_contracts");
+        }
+      }
+
+      if (cwRes && cwRes.ok) {
+        const cwJson = await cwRes.json();
+        const cwRows = Array.isArray(cwJson?.data) ? cwJson.data : [];
+        for (const w of cwRows) {
+          const derivedName =
+            w.project_name ||
+            (w.name && w.work_type ? `${w.name} - ${w.work_type}` : w.work_type || w.name);
+          addEligible(derivedName, w.status, w.reference_code, "contract_work_requests");
+        }
+      }
+
+      setProjectOptions(combinedProjects);
+    } catch (err) {
+      const axMsg = (err as { response?: { status?: number; data?: { message?: string } } })?.response?.data?.message || (err as { response?: { status?: number } })?.response?.status; setError(axMsg ? `Failed to load labour data (${axMsg})` : err instanceof Error ? err.message : "Error loading labour data");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAllData();
+  }, []);
+
+  // All Available Labours = labours not assigned to any manager
+  const allAvailableLabours = useMemo(() => {
+    return labours.filter(
+      (l) => l.manager_id === null || l.manager_id === undefined || String(l.manager_id) === ""
+    );
+  }, [labours]);
+
+  // Options inside Edit modal dropdown (available labours not already in current queue)
+  const selectableAvailableLabours = useMemo(() => {
+    const queuedIds = new Set(labourQueue.map((l) => String(l.id)));
+    return allAvailableLabours.filter((l) => !queuedIds.has(String(l.id)));
+  }, [allAvailableLabours, labourQueue]);
+
+  const effectiveCount = useMemo(() => {
+    if (manualCount !== "" && Number(manualCount) >= 0) {
+      return Number(manualCount);
+    }
+    return labourQueue.length;
+  }, [manualCount, labourQueue.length]);
+
+  const totalChargePerDay = useMemo(() => {
+    return (Number(ratePerLabour) || 0) * effectiveCount;
+  }, [ratePerLabour, effectiveCount]);
+
+  const openEditModal = (mgr: ManagerRow) => {
+    setEditingManager(mgr);
+    setSuccessMsg(null);
+    setError(null);
+    setSelectedProject(mgr.assigned_project ? String(mgr.assigned_project) : "");
+
+    const firstTeam = mgr.teams && mgr.teams.length > 0 ? mgr.teams[0] : undefined;
+    const existingRate =
+      firstTeam && Number(firstTeam.daily_rate) > 0
+        ? Number(firstTeam.daily_rate)
+        : mgr.labours && mgr.labours.length > 0 && Number(mgr.labours[0].daily_wage) > 0
+        ? Number(mgr.labours[0].daily_wage)
+        : 600;
+
+    setRatePerLabour(existingRate);
+
+    const currentAssigned = Array.isArray(mgr.labours) ? mgr.labours : [];
+    setLabourQueue(currentAssigned);
+
+    const existingCount =
+      firstTeam && Number(firstTeam.available_labourers) > 0
+        ? Number(firstTeam.available_labourers)
+        : Number(mgr.total_headcount ?? mgr.labour_count ?? currentAssigned.length);
+
+    setManualCount(existingCount !== currentAssigned.length ? existingCount : "");
+    setSelectedLabourId("");
+  };
+
+  const handleAddLabourToQueue = () => {
+    if (!selectedLabourId) return;
+    const found = labours.find((l) => String(l.id) === String(selectedLabourId));
+    if (!found) return;
+    if (labourQueue.some((item) => String(item.id) === String(found.id))) return;
+
+    setLabourQueue((prev) => [...prev, found]);
+    setSelectedLabourId("");
+    setManualCount("");
+  };
+
+  const handleRemoveFromQueue = (labourId: number | string) => {
+    setLabourQueue((prev) => prev.filter((item) => String(item.id) !== String(labourId)));
+    setManualCount("");
+  };
+
+  const handleSaveAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingManager) return;
+
+    setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
+
+    try {
+      const payload = {
+        projectName: selectedProject.trim(),
+        labour_ids: labourQueue.map((l) => l.id),
+        daily_rate: Number(ratePerLabour) || 0,
+        total_labour_count: effectiveCount,
+        available_labourers: effectiveCount,
+        total_charge_per_day: totalChargePerDay,
+      };
+
+      const res = await fetch(`/api/admin/managers/${editingManager.id}/assign-labours`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || `Failed to save assignment (${res.status})`);
+      }
+
+      setSuccessMsg(data?.message || "Assignment updated successfully.");
+      setEditingManager(null);
+      await fetchAllData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save assignment");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="p-6 text-sm text-gray-600">Loading labour assignments...</div>;
+  }
+
+  return (
+    <div className="space-y-8 p-6">
+      {error && (
+        <div className="rounded border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+      {successMsg && (
+        <div className="rounded border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {successMsg}
+        </div>
+      )}
+
+      {/* MANAGERS TABLE */}
+      <section className="rounded-lg border bg-white p-5 shadow-sm">
+        <div className="mb-4">
+          <h2 className="text-lg font-semibold text-gray-900">Managers</h2>
+          <p className="text-sm text-gray-500">
+            Click &ldquo;View Labours&rdquo; to inspect assigned workers or &ldquo;Edit&rdquo; to assign project, rate, count, and labour queue.
+          </p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-gray-200 text-sm">
+            <thead className="bg-gray-50 text-left text-xs font-medium uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Manager</th>
+                <th className="px-4 py-3">Assigned Project</th>
+                <th className="px-4 py-3">Rate / Day</th>
+                <th className="px-4 py-3">Labours</th>
+                <th className="px-4 py-3">Total Charge / Day</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200">
+              {managers.map((mgr) => {
+                const firstTeam = mgr.teams && mgr.teams.length > 0 ? mgr.teams[0] : undefined;
+                const count =
+                  firstTeam && Number(firstTeam.available_labourers) > 0
+                    ? Number(firstTeam.available_labourers)
+                    : Number(mgr.total_headcount ?? mgr.labour_count ?? mgr.labours?.length ?? 0);
+                const rate =
+                  firstTeam && Number(firstTeam.daily_rate) > 0
+                    ? Number(firstTeam.daily_rate)
+                    : mgr.labours && mgr.labours.length > 0 && Number(mgr.labours[0].daily_wage) > 0
+                    ? Number(mgr.labours[0].daily_wage)
+                    : 0;
+                const total =
+                  Number(mgr.daily_labour_cost) > 0 && !firstTeam
+                    ? Number(mgr.daily_labour_cost)
+                    : rate * count;
+
+                return (
+                  <tr key={mgr.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      {mgr.name}
+                      {mgr.contact_number ? (
+                        <span className="ml-2 text-xs text-gray-500">({mgr.contact_number})</span>
+                      ) : null}
+                    </td>
+                    <td className="px-4 py-3 text-gray-700">
+                      {mgr.assigned_project || <span className="text-gray-400">Unassigned</span>}
+                    </td>
+                    <td className="px-4 py-3 text-gray-700">
+                      {"\u20B9"}
+                      {rate.toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-4 py-3 text-gray-700">{count}</td>
+                    <td className="px-4 py-3 font-semibold text-gray-900">
+                      {"\u20B9"}
+                      {total.toLocaleString("en-IN")} / day
+                    </td>
+                    <td className="space-x-2 px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setViewingManager(mgr)}
+                        className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-100"
+                      >
+                        View Labours
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(mgr)}
+                        className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                      >
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* ALL AVAILABLE LABOURS TABLE */}
+      <section className="rounded-lg border bg-white p-5 shadow-sm">
+        <div className="mb-4">
+          <h2 className="text-lg font-semibold text-gray-900">All Available Labours</h2>
+          <p className="text-sm text-gray-500">
+            Unassigned labours available to be added into a manager&apos;s queue.
+          </p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-gray-200 text-sm">
+            <thead className="bg-gray-50 text-left text-xs font-medium uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Labour Name</th>
+                <th className="px-4 py-3">Contact Number</th>
+                <th className="px-4 py-3">Specialization / Location</th>
+                <th className="px-4 py-3">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200">
+              {allAvailableLabours.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
+                    No available labours right now.
+                  </td>
+                </tr>
+              ) : (
+                allAvailableLabours.map((lab) => (
+                  <tr key={lab.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 font-medium text-gray-900">{lab.name}</td>
+                    <td className="px-4 py-3 text-gray-700">{lab.contact_number}</td>
+                    <td className="px-4 py-3 text-gray-600">
+                      {[lab.specialization, lab.location].filter(Boolean).join(" - ") || "-"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">
+                        Available
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* VIEW LABOURS MODAL */}
+      {viewingManager && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between border-b pb-3">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">
+                  Assigned Labours - {viewingManager.name}
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Project: {viewingManager.assigned_project || "Unassigned"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingManager(null)}
+                className="text-sm text-gray-500 hover:text-gray-800"
+              >
+                &times;
+              </button>
+            </div>
+
+            {viewingManager.labours && viewingManager.labours.length > 0 ? (
+              <ul className="divide-y divide-gray-200 text-sm">
+                {viewingManager.labours.map((lab) => (
+                  <li key={lab.id} className="flex items-center justify-between py-2.5">
+                    <span className="font-medium text-gray-900">{lab.name}</span>
+                    <span className="text-gray-600">{lab.contact_number}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="py-6 text-center text-sm text-gray-500">
+                No individual labours currently linked to this manager.
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewingManager(null)}
+                className="rounded bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-900"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT ASSIGNMENT MODAL */}
+      {editingManager && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={handleSaveAssignment}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl"
+          >
+            <div className="mb-4 flex items-center justify-between border-b pb-3">
+              <h3 className="text-lg font-semibold text-gray-900">
+                Edit Manager Assignment - {editingManager.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingManager(null)}
+                className="text-sm text-gray-500 hover:text-gray-800"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-5">
+              {/* Project Dropdown (Accepted & Running projects from DB) */}
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">
+                  Assign Project (Accepted / Running)
+                </label>
+                <select
+                  value={selectedProject}
+                  onChange={(e) => setSelectedProject(e.target.value)}
+                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                >
+                  <option value="">-- Select Accepted or Running Project --</option>
+                  {projectOptions.map((opt) => (
+                    <option key={`${opt.source}-${opt.value}`} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Rate, Count, and Total Charge / Day */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">
+                    Rate of Labour ({"\u20B9"}/day)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={ratePerLabour}
+                    onChange={(e) => setRatePerLabour(Number(e.target.value))}
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">
+                    Count of Labour
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder={String(labourQueue.length)}
+                    value={manualCount === "" ? labourQueue.length : manualCount}
+                    onChange={(e) =>
+                      setManualCount(e.target.value === "" ? "" : Number(e.target.value))
+                    }
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">
+                    Total Charge / Day
+                  </label>
+                  <div className="rounded border border-gray-200 bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-900">
+                    {"\u20B9"}
+                    {totalChargePerDay.toLocaleString("en-IN")} / day
+                  </div>
+                </div>
+              </div>
+
+              {/* Add Labour to Queue */}
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">
+                  Assign Labour to Queue
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedLabourId}
+                    onChange={(e) => setSelectedLabourId(e.target.value)}
+                    className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Choose an available labour --</option>
+                    {selectableAvailableLabours.map((lab) => (
+                      <option key={lab.id} value={String(lab.id)}>
+                        {lab.name} ({lab.contact_number})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddLabourToQueue}
+                    className="rounded bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-900"
+                  >
+                    Add to Queue
+                  </button>
+                </div>
+              </div>
+
+              {/* Assigned Labour Queue */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-sm font-medium text-gray-700">
+                    Assigned Labour Queue ({labourQueue.length})
+                  </span>
+                </div>
+
+                {labourQueue.length === 0 ? (
+                  <div className="rounded border border-dashed border-gray-300 p-4 text-center text-sm text-gray-500">
+                    No labours in queue yet. Select an available labour above and click &ldquo;Add to Queue&rdquo;.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-gray-200 rounded border border-gray-200">
+                    {labourQueue.map((lab) => (
+                      <li
+                        key={lab.id}
+                        className="flex items-center justify-between px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <span className="font-medium text-gray-900">{lab.name}</span>
+                          <span className="ml-3 text-gray-500">{lab.contact_number}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFromQueue(lab.id)}
+                          className="text-xs font-medium text-red-600 hover:text-red-800"
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-3 border-t pt-4">
+              <button
+                type="button"
+                onClick={() => setEditingManager(null)}
+                className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {saving ? "Saving..." : "Save Assignment"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ManageLabourSection;

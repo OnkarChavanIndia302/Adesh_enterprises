@@ -1,0 +1,396 @@
+﻿import React, { useEffect, useState } from 'react';
+import { Plus, Edit2, Trash2, Users, ChevronDown, ChevronUp, UserPlus, X, Building2 } from 'lucide-react';
+import { api } from '../../api/client';
+import { LabourTeam } from '../../types';
+import { StatusBadge } from '../StatusBadge';
+
+interface TeamMember {
+  name: string;
+  role: string;
+}
+
+function parseMembers(raw: any): TeamMember[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map((m) => (typeof m === 'string' ? { name: m, role: 'Worker' } : { name: m?.name || '', role: m?.role || 'Worker' }));
+  }
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parseMembers(parsed) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export const ManageLabourSection: React.FC = () => {
+  const [teams, setTeams] = useState<LabourTeam[]>([]);
+  const [contractOptions, setContractOptions] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [expandedTeamId, setExpandedTeamId] = useState<number | null>(null);
+  const [members, setMembers] = useState<TeamMember[]>([]);
+  const [form, setForm] = useState({
+    contractor_name: '',
+    contact_number: '',
+    location: '',
+    available_labourers: '6',
+    specialization: 'RCC & Masonry Work',
+    daily_rate: '800',
+    availability: 'Available' as LabourTeam['availability'],
+    assigned_project: '',
+    description: ''
+  });
+
+  const loadTeams = async () => {
+    const res = await api.get('/admin/labour-teams');
+    setTeams(res.data?.data || []);
+  };
+
+  const loadContractOptions = async () => {
+    try {
+      const [bldRes, cntRes] = await Promise.all([
+        api.get('/admin/records/building_contracts?limit=50'),
+        api.get('/admin/records/contract_work_requests?limit=50')
+      ]);
+      const opts: string[] = [];
+      (bldRes.data?.data || []).forEach((b: any) => {
+        opts.push(`${b.building_type} ? ${b.name} (${b.site_location}) [${b.reference_code}]`);
+      });
+      (cntRes.data?.data || []).forEach((c: any) => {
+        opts.push(`${c.work_type} ? ${c.name} (${c.site_location}) [${c.reference_code}]`);
+      });
+      setContractOptions(opts);
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    loadTeams();
+    loadContractOptions();
+  }, []);
+
+  const syncMemberRows = () => {
+    const targetCount = Math.max(1, Math.min(50, Number(form.available_labourers) || 1));
+    setMembers((prev) => {
+      const next = [...prev];
+      while (next.length < targetCount) {
+        next.push({ name: '', role: form.specialization || 'Worker' });
+      }
+      return next.slice(0, targetCount);
+    });
+  };
+
+  const addMemberRow = () => {
+    setMembers((prev) => [...prev, { name: '', role: form.specialization || 'Worker' }]);
+  };
+
+  const updateMember = (idx: number, field: keyof TeamMember, val: string) => {
+    setMembers((prev) => prev.map((m, i) => (i === idx ? { ...m, [field]: val } : m)));
+  };
+
+  const removeMemberRow = (idx: number) => {
+    setMembers((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setMembers([]);
+    setForm({
+      contractor_name: '',
+      contact_number: '',
+      location: '',
+      available_labourers: '6',
+      specialization: 'RCC & Masonry Work',
+      daily_rate: '800',
+      availability: 'Available',
+      assigned_project: '',
+      description: ''
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      ...form,
+      team_members: members.filter((m) => m.name.trim() !== '')
+    };
+    if (editingId) {
+      await api.put(`/admin/labour-teams/${editingId}`, payload);
+    } else {
+      await api.post('/admin/labour-teams', payload);
+    }
+    resetForm();
+    loadTeams();
+  };
+
+  const startEdit = (t: LabourTeam) => {
+    setEditingId(t.id);
+    const existingMembers = parseMembers((t as any).team_members);
+    const count = Math.max(1, Number(t.available_labourers) || 1);
+    const padded = [...existingMembers];
+    while (padded.length < count) {
+      padded.push({ name: '', role: t.specialization || 'Worker' });
+    }
+    setMembers(padded);
+    setForm({
+      contractor_name: t.contractor_name,
+      contact_number: t.contact_number,
+      location: t.location,
+      available_labourers: String(t.available_labourers),
+      specialization: t.specialization,
+      daily_rate: String(t.daily_rate),
+      availability: t.availability,
+      assigned_project: (t as any).assigned_project || '',
+      description: t.description || ''
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Delete this labour team?')) return;
+    await api.delete(`/admin/labour-teams/${id}`);
+    loadTeams();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h2 className="font-heading text-2xl font-extrabold text-[#14283F]">Manage Labour Teams &amp; Contract Assignment</h2>
+        <p className="text-sm text-slate-500">Assign labour teams to active contracts/projects (e.g. Banglow), track worker rosters, and manage availability.</p>
+      </div>
+
+      {/* Add / Edit Form */}
+      <form onSubmit={handleSubmit} className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Contractor / Team Name *</label>
+            <input required className="input-field" value={form.contractor_name} onChange={(e) => setForm({ ...form, contractor_name: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Contact Number *</label>
+            <input required className="input-field" value={form.contact_number} onChange={(e) => setForm({ ...form, contact_number: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Location *</label>
+            <input required className="input-field" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Specialization *</label>
+            <input required className="input-field" value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Available Labourers *</label>
+            <input required type="number" min={1} className="input-field" value={form.available_labourers} onChange={(e) => setForm({ ...form, available_labourers: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Daily Rate (?) *</label>
+            <input required type="number" className="input-field" value={form.daily_rate} onChange={(e) => setForm({ ...form, daily_rate: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Availability *</label>
+            <select className="input-field" value={form.availability} onChange={(e) => setForm({ ...form, availability: e.target.value as any })}>
+              <option value="Available">Available</option>
+              <option value="Partially Booked">Partially Booked</option>
+              <option value="Unavailable">Unavailable</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Assigned Contract / Project</label>
+            <input
+              list="contract-project-list"
+              className="input-field"
+              placeholder="e.g. Banglow Project (or pick from list)"
+              value={form.assigned_project}
+              onChange={(e) => setForm({ ...form, assigned_project: e.target.value })}
+            />
+            <datalist id="contract-project-list">
+              {contractOptions.map((opt, idx) => (
+                <option key={idx} value={opt} />
+              ))}
+            </datalist>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4">
+            <label className="mb-1 block text-xs font-bold uppercase text-slate-700">Team Note / Description</label>
+            <input className="input-field" placeholder="Optional crew details" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+        </div>
+
+        {/* Team Member Names Roster */}
+        <div className="rounded-xl border border-slate-200 bg-[#F4F6F8] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-[#F28C28]" />
+              <span className="text-xs font-bold uppercase tracking-wider text-[#14283F]">
+                Team Member Names ({members.filter((m) => m.name.trim()).length} named)
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={syncMemberRows}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#14283F] hover:bg-slate-100"
+              >
+                Create {form.available_labourers || 0} Worker Rows
+              </button>
+              <button
+                type="button"
+                onClick={addMemberRow}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#14283F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3a5f]"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Add Worker
+              </button>
+            </div>
+          </div>
+
+          {members.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              Click <strong>Create {form.available_labourers || 0} Worker Rows</strong> above to enter each worker&apos;s name so both the owner and booking clients can view the roster.
+            </p>
+          ) : (
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {members.map((m, idx) => (
+                <div key={idx} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-2">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#14283F] text-[11px] font-bold text-white">
+                    {idx + 1}
+                  </span>
+                  <input
+                    type="text"
+                    placeholder={`Worker ${idx + 1} Full Name`}
+                    className="w-full min-w-0 border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-[#14283F] focus:outline-none"
+                    value={m.name}
+                    onChange={(e) => updateMember(idx, 'name', e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Role"
+                    className="w-24 shrink-0 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 focus:outline-none"
+                    value={m.role}
+                    onChange={(e) => updateMember(idx, 'role', e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeMemberRow(idx)}
+                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    title="Remove row"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" className="btn-primary py-2.5 text-xs">
+            <Plus className="h-4 w-4" /> {editingId ? 'Update Team & Assignment' : 'Add Labour Team'}
+          </button>
+          {editingId && (
+            <button type="button" onClick={resetForm} className="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+              Cancel Edit
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* Teams Table */}
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-[#F4F6F8] text-xs font-bold uppercase text-slate-600">
+            <tr>
+              <th className="px-4 py-3">Contractor Name</th>
+              <th className="px-4 py-3">Location</th>
+              <th className="px-4 py-3">Assigned Contract / Project</th>
+              <th className="px-4 py-3">Workers &amp; Roster</th>
+              <th className="px-4 py-3">Daily Rate</th>
+              <th className="px-4 py-3">Availability</th>
+              <th className="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {teams.map((t) => {
+              const roster = parseMembers((t as any).team_members);
+              const assigned = (t as any).assigned_project;
+              const isExpanded = expandedTeamId === t.id;
+              return (
+                <React.Fragment key={t.id}>
+                  <tr>
+                    <td className="px-4 py-3">
+                      <p className="font-bold text-[#14283F]">{t.contractor_name}</p>
+                      <p className="text-xs text-slate-500">{t.specialization}</p>
+                    </td>
+                    <td className="px-4 py-3">{t.location}</td>
+                    <td className="px-4 py-3">
+                      {assigned ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#F28C28]/40 bg-[#F28C28]/10 px-2.5 py-1 text-xs font-bold text-[#14283F]">
+                          <Building2 className="h-3.5 w-3.5 text-[#F28C28]" />
+                          {assigned}
+                        </span>
+                      ) : (
+                        <span className="text-xs italic text-slate-400">Not assigned yet</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{t.available_labourers}</span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTeamId(isExpanded ? null : t.id)}
+                          className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-[#14283F] hover:bg-[#14283F] hover:text-white"
+                        >
+                          <Users className="h-3 w-3 text-[#F28C28]" />
+                          {roster.length > 0 ? `View ${roster.length} Names` : 'No Names'}
+                          {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                        </button>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-bold text-[#F28C28]">?{t.daily_rate}</td>
+                    <td className="px-4 py-3"><StatusBadge status={t.availability} /></td>
+                    <td className="px-4 py-3 text-right">
+                      <button onClick={() => startEdit(t)} title="Edit team & assignment" className="mr-2 rounded-lg bg-slate-100 p-2 text-[#14283F] hover:bg-[#14283F] hover:text-white">
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      <button onClick={() => handleDelete(t.id)} title="Delete team" className="rounded-lg bg-rose-50 p-2 text-rose-600 hover:bg-rose-600 hover:text-white">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                  {isExpanded && (
+                    <tr className="bg-[#F4F6F8]/70">
+                      <td colSpan={7} className="px-6 py-4">
+                        {roster.length > 0 ? (
+                          <div>
+                            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                              Registered Workers under {t.contractor_name} ({roster.length})
+                              {assigned ? ` ? Deployed on: ${assigned}` : ''}:
+                            </p>
+                            <div className="mt-2 grid gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                              {roster.map((w, i) => (
+                                <div key={i} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                                  <span className="font-bold text-[#14283F]">{i + 1}. {w.name}</span>
+                                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{w.role}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between text-xs text-slate-600">
+                            <span>No individual worker names added yet for <strong>{t.contractor_name}</strong>.</span>
+                            <button type="button" onClick={() => startEdit(t)} className="font-bold text-[#F28C28] hover:underline">
+                              + Add Worker Names Now
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
