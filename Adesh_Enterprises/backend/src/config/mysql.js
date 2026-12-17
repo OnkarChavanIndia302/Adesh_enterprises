@@ -30,3 +30,18 @@ const pool = mysql.createPool({
   allowPublicKeyRetrieval: true,
   ...(sslConfig ? { ssl: sslConfig } : {})
 });
+
+async function testMySQLConnection() {
+  const connection = await pool.getConnection();
+  try {
+    await connection.ping();
+    console.log('MySQL connected successfully');
+  } finally {
+    connection.release();
+  }
+}
+
+module.exports = {
+  pool,
+  testMySQLConnection
+};
