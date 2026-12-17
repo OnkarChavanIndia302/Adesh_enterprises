@@ -1,0 +1,1 @@
+s = s.replace(/border-t-4 border-t-[a-z]+-\d+ bg-gradient-to-b from-[a-z]+-\d+\/\d+ to-white hover:border-[a-z]+-\d+/g, () = % tones.length]); 
