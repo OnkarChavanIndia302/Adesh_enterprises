@@ -6,6 +6,8 @@ import { api } from '../../api/client';
 import { ProjectItem } from '../../types';
 
 interface ClientProjectItem extends Omit<ProjectItem, 'gallery'> {
+  project_status?: string;
+  manager_name?: string;
   gallery?: {
     photos?: { url?: string; stage?: string; caption?: string }[];
   };
